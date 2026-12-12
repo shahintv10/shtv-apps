@@ -24,6 +24,7 @@ function installerExtension(name) {
   return String(name || "").match(/\.(apk|apks|xapk|zip|exe)$/i)?.[0].toLowerCase();
 }
 function isWindowsApp(app) {
+  if (app.code === "windows") return true;
   if (app.file_key) return installerExtension(app.file_name) === ".exe";
   return installerExtension(String(app.url || "").split(/[?#]/, 1)[0]) === ".exe";
 }
