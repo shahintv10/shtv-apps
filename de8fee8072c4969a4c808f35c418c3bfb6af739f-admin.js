@@ -124,7 +124,7 @@
       ${state.apps.map((x, i) => `<tr>
         <td style="white-space:nowrap">${/^\d+$/.test(x.code) ? `<button class="btn small ghost mv" data-mv="${i}" data-d="-1" ${i === 0 ? "disabled" : ""} title="لفوق">▲</button> <b style="display:inline-block;min-width:22px;text-align:center">${esc(x.code)}</b> <button class="btn small ghost mv" data-mv="${i}" data-d="1" ${i === lastNum ? "disabled" : ""} title="لتحت">▼</button>` : `<span class="tag">ثابت آخر شي</span>`}</td>
         <td>${x.icon ? `<img class="mini-icon" src="${esc(x.icon)}" alt="">` : ""}</td>
-        <td><b>${esc(x.name)}</b><br><small style="color:var(--muted)">${esc(x.version)}</small></td>
+        <td><b>${esc(x.name)}</b><br><small style="color:var(--muted)">${esc(x.version)}</small>${x.platform === "windows" ? ' <span class="tag">ويندوز · للكمبيوتر</span>' : ""}</td>
         <td dir="ltr" style="text-align:right"><span class="copy" data-copy="${esc(x.link)}">shtv.us/${esc(x.code)}</span>${x.aftv ? `<br><small>Downloader: ${esc(x.aftv)}</small>` : ""}</td>
         <td class="hide-sm">${x.hasFile ? size(x.size) : x.url ? "رابط خارجي" : '<span style="color:#fca5a5">بدون ملف</span>'}</td>
         <td class="hide-sm">${x.downloads}</td>
@@ -146,10 +146,10 @@
         <div><label>كود AFTVnews Downloader (اختياري)</label><input id="fAftv" dir="ltr" inputmode="numeric" value="${esc(a.aftv)}" placeholder="مثل 123456"></div>
       </div>
       <label>رابط Google Play (اختياري — إذا التطبيق موجود على المتجر، يُضاف لرسالة المشاركة)</label><input id="fPlay" dir="ltr" value="${esc(a.play)}" placeholder="https://play.google.com/store/apps/details?id=...">
-      <label>رابط خارجي بدل رفع ملف (اختياري — يُستخدم إذا لم يُرفع APK)</label><input id="fUrl" dir="ltr" value="${esc(a.url)}" placeholder="https://...">
+      <label>رابط خارجي بدل رفع ملف (اختياري — يُستخدم إذا لم يُرفع ملف)</label><input id="fUrl" dir="ltr" value="${esc(a.url)}" placeholder="https://...">
       <div class="check"><input type="checkbox" id="fVis" ${a.visible !== false ? "checked" : ""}><label for="fVis" style="margin:0">ظاهر في الموقع</label></div>
       <div class="row">
-        <div><label>ملف APK</label>${fileBox("fFile", ".apk,.apks,.xapk,.zip,application/vnd.android.package-archive", a.hasFile ? { text: a.fileName + " — " + size(a.size) } : null)}</div>
+        <div><label>ملف التحميل (APK للأندرويد أو EXE لويندوز)</label>${fileBox("fFile", ".apk,.apks,.xapk,.zip,.exe,application/vnd.android.package-archive", a.hasFile ? { text: a.fileName + " — " + size(a.size) } : null)}</div>
         <div><label>أيقونة التطبيق (الشعار)</label>${fileBox("fIcon", "image/png,image/jpeg,image/webp", a.icon ? { img: a.icon, square: true } : null)}</div>
       </div>
       <div class="row">
@@ -166,7 +166,7 @@
       <div class="actions">
         <button class="btn" id="fSave">${a.new ? "إضافة" : "حفظ التعديلات"}</button>
         <button class="btn ghost" id="fCancel">إلغاء</button>
-        ${!a.new && a.hasFile ? '<button class="btn ghost" id="fRmFile">حذف ملف APK</button>' : ""}
+        ${!a.new && a.hasFile ? '<button class="btn ghost" id="fRmFile">حذف ملف التحميل</button>' : ""}
       </div>
       <div class="msg" id="fMsg"></div></div>`;
   }
@@ -200,7 +200,7 @@
       try { await api("/api/apps/" + a.id + "/shot", { method: "DELETE" }); a.shot = ""; await load(); state.editing = state.apps.find((x) => x.id == a.id) || null; render(); } catch (e) { msg("#fMsg", e.message); }
     };
     if ($("#fRmFile")) $("#fRmFile").onclick = async () => {
-      if (!confirm("حذف ملف APK من هذا التطبيق؟")) return;
+      if (!confirm("حذف ملف التحميل من هذا التطبيق؟")) return;
       try { await api("/api/apps/" + a.id + "/file", { method: "DELETE" }); closeEditor(true); } catch (e) { msg("#fMsg", e.message); }
     };
     $("#fSave").onclick = async () => {

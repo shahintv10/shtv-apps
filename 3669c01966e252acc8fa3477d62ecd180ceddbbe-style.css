@@ -176,3 +176,5 @@ body.store{background:radial-gradient(1200px 500px at 50% -200px,#1e1b4b 0%,tran
   .side-shade,.menu-btn{display:none}
   #app{padding-left:264px;max-width:1340px}
 }
+
+.app .platform-badge{align-self:center;max-width:100%;padding:3px 8px;border:1px solid #688fbd;border-radius:999px;background:#1f3655;color:#e3efff;font-size:.75rem;line-height:1.35;text-align:center}
