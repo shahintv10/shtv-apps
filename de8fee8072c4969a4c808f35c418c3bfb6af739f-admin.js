@@ -120,9 +120,9 @@
 
   function table() {
     const lastMobile = state.apps.filter((x) => x.platform !== "windows").length - 1;
-    return `<div style="overflow-x:auto"><table><thead><tr><th>الترتيب</th><th></th><th>الاسم</th><th>الرابط / الكود</th><th class="hide-sm">الحجم</th><th class="hide-sm">التحميلات</th><th>الحالة</th><th></th></tr></thead><tbody>
+    return `<div style="overflow-x:auto"><table><thead><tr><th>الكود والترتيب</th><th></th><th>الاسم</th><th>الرابط / الكود</th><th class="hide-sm">الحجم</th><th class="hide-sm">التحميلات</th><th>الحالة</th><th></th></tr></thead><tbody>
       ${state.apps.map((x, i) => `<tr>
-        <td style="white-space:nowrap">${x.platform !== "windows" ? `<button class="btn small ghost mv" data-mv="${i}" data-d="-1" ${i === 0 ? "disabled" : ""} title="لفوق">▲</button> <b style="display:inline-block;min-width:22px;text-align:center">${i + 1}</b> <button class="btn small ghost mv" data-mv="${i}" data-d="1" ${i === lastMobile ? "disabled" : ""} title="لتحت">▼</button>` : `<span class="tag">ثابت آخر شي</span>`}</td>
+        <td style="white-space:nowrap">${x.platform !== "windows" ? `<button class="btn small ghost mv" data-mv="${i}" data-d="-1" ${i === 0 ? "disabled" : ""} title="لفوق">▲</button> <b style="display:inline-block;min-width:22px;text-align:center">${esc(x.code)}</b> <button class="btn small ghost mv" data-mv="${i}" data-d="1" ${i === lastMobile ? "disabled" : ""} title="لتحت">▼</button>` : `<span class="tag">${esc(x.code)}</span>`}</td>
         <td>${x.icon ? `<img class="mini-icon" src="${esc(x.icon)}" alt="">` : ""}</td>
         <td><b>${esc(x.name)}</b><br><small style="color:var(--muted)">${esc(x.version)}</small>${x.platform === "windows" ? ' <span class="tag">ويندوز · للكمبيوتر</span>' : ""}</td>
         <td dir="ltr" style="text-align:right"><span class="copy" data-copy="${esc(x.link)}">shtv.us/${esc(x.code)}</span>${x.aftv ? `<br><small>Downloader: ${esc(x.aftv)}</small>` : ""}</td>
@@ -142,7 +142,7 @@
       </div>
       <label>الوصف</label><textarea id="fDesc">${esc(a.description)}</textarea>
       <div class="row">
-        <div><label>الكود الثابت (يُنشأ تلقائياً ولا يتغيّر مع الترتيب)</label><input id="fCode" readonly dir="ltr" value="${esc(a.code)}" placeholder="1"></div>
+        <div><label>كود الرابط (حروف إنجليزية أو أرقام)</label><input id="fCode" maxlength="32" autocapitalize="none" spellcheck="false" dir="ltr" value="${esc(a.code)}" placeholder="a"><small>الروابط السابقة بتضل شغّالة بعد التعديل</small></div>
         <div><label>كود AFTVnews Downloader (اختياري)</label><input id="fAftv" dir="ltr" inputmode="numeric" value="${esc(a.aftv)}" placeholder="مثل 123456"></div>
       </div>
       <label>رابط Google Play (اختياري — إذا التطبيق موجود على المتجر، يُضاف لرسالة المشاركة)</label><input id="fPlay" dir="ltr" value="${esc(a.play)}" placeholder="https://play.google.com/store/apps/details?id=...">

@@ -50,6 +50,7 @@ var SCHEMA = [
   )`,
   // Keep aliases after deletion so a shared link can never point at another app.
   `CREATE TABLE IF NOT EXISTS app_links (code TEXT PRIMARY KEY COLLATE NOCASE, app_id INTEGER UNIQUE NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS link_history (code TEXT PRIMARY KEY COLLATE NOCASE, app_id INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE TABLE IF NOT EXISTS logins (ip TEXT PRIMARY KEY, fails INTEGER, until INTEGER)`
 ];
@@ -62,6 +63,9 @@ async function schema(env) {
     if (!cols.includes(col)) await env.DB.prepare(`ALTER TABLE apps ADD COLUMN ${col} TEXT DEFAULT ''`).run();
   }
   await ensureLinks(env);
+  // Reserve both the original numeric URLs and all current letter aliases.
+  await env.DB.prepare(`INSERT OR IGNORE INTO link_history(code,app_id)
+    SELECT code,id FROM apps UNION ALL SELECT code,app_id FROM app_links`).run();
   schemaReady = true;
 }
 __name(schema, "schema");
@@ -175,7 +179,7 @@ async function ensureLinks(env) {
 }
 
 async function allocator(env) {
-  const { results } = await env.DB.prepare("SELECT code FROM app_links UNION SELECT code FROM apps").all();
+  const { results } = await env.DB.prepare("SELECT code FROM app_links UNION SELECT code FROM apps UNION SELECT code FROM link_history").all();
   const taken = new Set(results.map(row => row.code.toLowerCase()));
   let n = 0;
   return () => {
@@ -312,6 +316,15 @@ async function saveOrder(env, ids) {
   if (ids.length) await env.DB.batch(ids.map((id, i) =>
     env.DB.prepare("UPDATE apps SET sort=? WHERE id=?").bind(i + 1, id)));
 }
+async function codeError(env, code, id) {
+  if (!/^[a-z0-9_-]{1,32}$/.test(code))
+    return json({error: "استخدم أحرف إنجليزية أو أرقام أو - أو _ بحد أقصى 32 خانة"}, 400);
+  const owner = await env.DB.prepare("SELECT app_id FROM link_history WHERE code=?").bind(code).first();
+  if (owner && owner.app_id !== id)
+    return json({error: "هذا الكود مرتبط برابط سابق لتطبيق آخر. اختر كوداً مختلفاً."}, 409);
+  if (!owner && RESERVED.has(code)) return json({error: "هذا الكود محجوز"}, 409);
+}
+
 async function adminApi(request, env, path, origin) {
   const method = request.method;
   if (path === "/api/login" && method === "POST") {
@@ -365,10 +378,12 @@ async function adminApi(request, env, path, origin) {
   }
   if (path === "/api/apps" && method === "POST") {
     const b = await readJson(request);
-    const code = await nextCode(env);
+    const code = String(b.code ?? "").trim().toLowerCase() || await nextCode(env);
+    const error = await codeError(env, code);
+    if (error) return error;
     if (!String(b.name || "").trim()) return json({ error: "\u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u062A\u0637\u0628\u064A\u0642" }, 400);
     const t = now();
-    const r = await env.DB.prepare(`INSERT INTO apps(code,name,description,version,category,url,aftv_code,visible,sort,created,updated)
+    const insert = env.DB.prepare(`INSERT INTO apps(code,name,description,version,category,url,aftv_code,visible,sort,created,updated)
       VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(
       code,
       String(b.name).trim().slice(0, 100),
@@ -381,10 +396,14 @@ async function adminApi(request, env, path, origin) {
       ((await env.DB.prepare("SELECT MAX(sort) AS m FROM apps").first())?.m || 0) + 1,
       t,
       t
-    ).run();
+    );
+    const [r] = await env.DB.batch([
+      insert,
+      env.DB.prepare("INSERT INTO app_links(code,app_id) SELECT code,id FROM apps WHERE code=?").bind(code),
+      env.DB.prepare("INSERT INTO link_history(code,app_id) SELECT code,id FROM apps WHERE code=?").bind(code)
+    ]);
     if (b.share) await env.DB.prepare("UPDATE apps SET share_text=? WHERE id=?").bind(String(b.share).slice(0, 3e3), r.meta.last_row_id).run();
     if (b.play) await env.DB.prepare("UPDATE apps SET play_url=? WHERE id=?").bind(validUrl(b.play), r.meta.last_row_id).run();
-    await ensureLinks(env);
     return json({ ok: true, id: r.meta.last_row_id, code });
   }
   const one = path.match(/^\/api\/apps\/(\d+)$/);
@@ -393,9 +412,12 @@ async function adminApi(request, env, path, origin) {
     const app = await env.DB.prepare("SELECT * FROM apps WHERE id=?").bind(id).first();
     if (!app) return json({ error: "not found" }, 404);
     const b = await readJson(request);
-    const code = (await env.DB.prepare("SELECT code FROM app_links WHERE app_id=?").bind(id).first())?.code || app.code;
+    const currentCode = (await env.DB.prepare("SELECT code FROM app_links WHERE app_id=?").bind(id).first())?.code || app.code;
     if (!String(b.name || "").trim()) return json({ error: "\u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u062A\u0637\u0628\u064A\u0642" }, 400);
-    await env.DB.prepare(`UPDATE apps SET name=?, description=?, version=?, category=?, url=?, aftv_code=?, visible=?, sort=?, updated=? WHERE id=?`).bind(
+    const code = String(b.code ?? currentCode).trim().toLowerCase();
+    const error = await codeError(env, code, id);
+    if (error) return error;
+    const update = env.DB.prepare(`UPDATE apps SET name=?, description=?, version=?, category=?, url=?, aftv_code=?, visible=?, sort=?, updated=? WHERE id=?`).bind(
       String(b.name).trim().slice(0, 100),
       String(b.description || "").slice(0, 2e3),
       String(b.version || "").slice(0, 40),
@@ -406,7 +428,14 @@ async function adminApi(request, env, path, origin) {
       app.sort,
       now(),
       id
-    ).run();
+    );
+    // Claim atomically. Re-selecting this app's own alias is allowed.
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO link_history(code,app_id)
+        SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM link_history WHERE code=? AND app_id=?)`).bind(code,id,code,id),
+      env.DB.prepare("UPDATE app_links SET code=? WHERE app_id=?").bind(code,id),
+      update
+    ]);
     if (b.share !== void 0) await env.DB.prepare("UPDATE apps SET share_text=? WHERE id=?").bind(String(b.share || "").slice(0, 3e3), id).run();
     if (b.play !== void 0) await env.DB.prepare("UPDATE apps SET play_url=? WHERE id=?").bind(validUrl(b.play), id).run();
     return json({ ok: true, code });
@@ -545,8 +574,7 @@ var index_default = {
     }
     const code = cleanCode(decodeURIComponent(path.slice(1)));
     if (code && code === decodeURIComponent(path.slice(1)).toLowerCase()) {
-      const app = await env.DB.prepare(`SELECT * FROM apps WHERE code=?
-        OR id=(SELECT app_id FROM app_links WHERE code=?)`).bind(code, code).first();
+      const app = await env.DB.prepare(`SELECT * FROM apps WHERE id=(SELECT app_id FROM link_history WHERE code=?)`).bind(code).first();
       if (app) return serveDownload(request, env, app, ctx);
     }
     return html(STORE_HTML.replaceAll("{{TITLE}}", "SHAHIN TV").replaceAll("{{SUBTITLE}}", "\u0627\u0644\u0643\u0648\u062F \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F").replace("{{APPS}}", '<p class="empty">\u0644\u0627 \u064A\u0648\u062C\u062F \u062A\u0637\u0628\u064A\u0642 \u0628\u0647\u0630\u0627 \u0627\u0644\u0643\u0648\u062F. <a href="/">\u0639\u0631\u0636 \u0643\u0644 \u0627\u0644\u062A\u0637\u0628\u064A\u0642\u0627\u062A</a></p>'), 404);
@@ -580,7 +608,7 @@ function renderApps(apps) {
     const heading = i === firstWindows ? '<h2 class="pc-heading">تحميل للكمبيوتر</h2>' : "";
     const name = windows && a.name.trim() === "تحميل للكمبيوتر" ? "Windows" : a.name;
     return `${heading}<div class="app${windows ? " pc-app" : ""}">
-      <span class="head"><span class="nm${a.name.length > 22 ? " xlong" : a.name.length > 14 ? " long" : ""}" dir="auto">${escapeHtml(name)}</span><span class="num">${windows && a.code === "windows" ? '<svg viewBox="0 0 21 21" width="18" height="18" fill="currentColor" aria-label="Windows"><path d="M0 0h10v10H0zM11 0h10v10H11zM0 11h10v10H0zM11 11h10v10H11z"/></svg>' : windows ? escapeHtml(a.code) : i + 1}</span>${a.icon ? `<img class="logo" src="${escapeHtml(a.icon)}" alt="">` : ""}</span>
+      <span class="head"><span class="nm${a.name.length > 22 ? " xlong" : a.name.length > 14 ? " long" : ""}" dir="auto">${escapeHtml(name)}</span><span dir="ltr" class="num${a.code.length > 2 ? " long-code" : ""}">${windows && a.code === "windows" ? '<svg viewBox="0 0 21 21" width="18" height="18" fill="currentColor" aria-label="Windows"><path d="M0 0h10v10H0zM11 0h10v10H11zM0 11h10v10H0zM11 11h10v10H11z"/></svg>' : escapeHtml(a.code)}</span>${a.icon ? `<img class="logo" src="${escapeHtml(a.icon)}" alt="">` : ""}</span>
       ${a.shot ? `<img class="shot" src="${escapeHtml(a.shot)}" alt="" loading="lazy">` : a.icon ? `<div class="shot as-icon"><img class="icon" src="${escapeHtml(a.icon)}" alt="" loading="lazy"></div>` : `<div class="shot as-icon"><div class="icon ph">${escapeHtml(a.name.slice(0, 1))}</div></div>`}
       ${windows ? '<div class="pc-actions">' : ""}
       ${renderControls(a)}

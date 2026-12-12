@@ -198,3 +198,8 @@ body.store{background:radial-gradient(1200px 500px at 50% -200px,#1e1b4b 0%,tran
 .pc-actions:has(.cp){flex-direction:column}
 .pc-actions:has(.cp) .dl{width:100%;flex:auto}
 .pc-actions:has(.cp) .dcode{align-self:flex-end}
+.app .num.long-code:not(:has(svg)){
+  width:max-content;max-width:calc(100% - 46px);height:auto;min-height:36px;
+  padding:4px 8px;border-radius:20px;font-size:.88rem;line-height:1.2;overflow-wrap:anywhere
+}
+.app:has(.num.long-code:not(:has(svg))){padding-top:54px!important}
