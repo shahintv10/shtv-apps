@@ -542,32 +542,23 @@ function renderControls(a) {
   return a.aftv ? `<span class="dcode"><small>Downloader</small><span class="crow"><button class="cp" type="button" data-code="${escapeHtml(a.aftv)}" title="\u0627\u0636\u063A\u0637 \u0644\u0644\u0646\u0633\u062E"><b dir="ltr">${escapeHtml(a.aftv)}</b><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M5 15V6a2 2 0 0 1 2-2h9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button><button class="sh" type="button" data-text="${escapeHtml(shareText(a))}" data-img="${escapeHtml(a.promo || a.shot || "")}" data-name="${escapeHtml(a.name)}" aria-label="\u0645\u0634\u0627\u0631\u0643\u0629" title="\u0645\u0634\u0627\u0631\u0643\u0629"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="19" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.3 10.8l7.4-4.3M8.3 13.2l7.4 4.3" stroke="currentColor" stroke-width="2"/></svg></button></span></span>` : `<span class="dcode empty-code"><button class="sh" type="button" data-text="${escapeHtml(shareText(a))}" data-img="${escapeHtml(a.promo || a.shot || "")}" data-name="${escapeHtml(a.name)}" aria-label="\u0645\u0634\u0627\u0631\u0643\u0629" title="\u0645\u0634\u0627\u0631\u0643\u0629"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="19" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.3 10.8l7.4-4.3M8.3 13.2l7.4 4.3" stroke="currentColor" stroke-width="2"/></svg></button></span>`;
 }
 
-function renderWindows(a) {
-  return `<section class="win-card" dir="rtl">
-    <div class="win-title">
-      <svg width="42" height="42" viewBox="0 0 21 21" fill="currentColor" aria-hidden="true">
-        <path d="M0 0h10v10H0zM11 0h10v10H11zM0 11h10v10H0zM11 11h10v10H11z"/>
-      </svg>
-      <strong dir="auto">${escapeHtml(a.name)}</strong>
-    </div>
-    ${renderControls(a)}
-    <a class="win-download" href="/${encodeURIComponent(a.code)}">
-      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
-      <span>تحميل للكمبيوتر – Windows</span>
-    </a>
-  </section>`;
-}
-
 function renderApps(apps) {
   const ready = apps.filter(a => a.platform !== "windows" || a.hasFile || a.url);
   if (!ready.length) return '<p class="empty">\u0644\u0627 \u062A\u0648\u062C\u062F \u062A\u0637\u0628\u064A\u0642\u0627\u062A \u0628\u0639\u062F.</p>';
   ready.sort((a, b) => Number(a.platform === "windows") - Number(b.platform === "windows"));
-  return ready.map((a, i) => a.platform === "windows" ? renderWindows(a) : `<div class="app">
-      <span class="head"><span class="nm${a.name.length > 22 ? " xlong" : a.name.length > 14 ? " long" : ""}" dir="auto">${escapeHtml(a.name)}</span><span class="num">${escapeHtml(a.code)}</span>${a.icon ? `<img class="logo" src="${escapeHtml(a.icon)}" alt="">` : ""}</span>
+  const firstWindows = ready.findIndex(a => a.platform === "windows");
+  return ready.map((a, i) => {
+    const windows = a.platform === "windows";
+    const heading = i === firstWindows ? '<h2 class="pc-heading">تحميل للكمبيوتر</h2>' : "";
+    const name = windows && a.name.trim() === "تحميل للكمبيوتر" ? "Windows" : a.name;
+    return `${heading}<div class="app${windows ? " pc-app" : ""}">
+      <span class="head"><span class="nm${a.name.length > 22 ? " xlong" : a.name.length > 14 ? " long" : ""}" dir="auto">${escapeHtml(name)}</span><span class="num">${windows && a.code === "windows" ? '<svg viewBox="0 0 21 21" width="18" height="18" fill="currentColor" aria-label="Windows"><path d="M0 0h10v10H0zM11 0h10v10H11zM0 11h10v10H0zM11 11h10v10H11z"/></svg>' : escapeHtml(a.code)}</span>${a.icon ? `<img class="logo" src="${escapeHtml(a.icon)}" alt="">` : ""}</span>
       ${a.shot ? `<img class="shot" src="${escapeHtml(a.shot)}" alt="" loading="lazy">` : a.icon ? `<div class="shot as-icon"><img class="icon" src="${escapeHtml(a.icon)}" alt="" loading="lazy"></div>` : `<div class="shot as-icon"><div class="icon ph">${escapeHtml(a.name.slice(0, 1))}</div></div>`}
+      ${windows ? '<div class="pc-actions">' : ""}
       ${renderControls(a)}
       <a class="dl" href="/${encodeURIComponent(a.code)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 21h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>\u062A\u062D\u0645\u064A\u0644</a>
-    </div>`).join("");
+    ${windows ? "</div>" : ""}</div>`;
+  }).join("");
 }
 __name(renderApps, "renderApps");
 export {
