@@ -54,6 +54,45 @@ var SCHEMA = [
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE TABLE IF NOT EXISTS logins (ip TEXT PRIMARY KEY, fails INTEGER, until INTEGER)`
 ];
+// Apply the requested store grouping once. Preserve owner and previous aliases.
+async function groupStoreLinks(db) {
+  if (await db.prepare("SELECT 1 FROM settings WHERE key='family_links_v1'").first()) return;
+  const changes = [[6, "SHAMNA GOLD", "f", "b1"],
+    [7, "Shamna ultra", "g", "b2"],
+    [37, "Shamna app", "h", "b3"],
+    [27, "Zain tv", "i", "c1"],
+    [28, "Zain ultra", "j", "c2"],
+    [9, "V8k", "k", "d1"],
+    [10, "VAR8K", "l", "d2"],
+    [13, "Look pro", "m", "e1"],
+    [14, "Look plus", "n", "e2"],
+    [15, "Dlta v7", "o", "f1"],
+    [16, "Dlta pro", "p", "f2"],
+    [25, "4matic c7", "q", "g1"],
+    [26, "4matic  pro", "r", "g2"],
+    [20, "Tango v7", "s", "h1"],
+    [21, "Tango pro", "t", "h2"],
+    [22, "Temu v7", "u", "i1"],
+    [24, "Temu pro", "v", "i2"],
+    [34, "+Neo 4k", "w", "j1"],
+    [35, "Neo pro", "x", "j2"],
+    [30, "Dar player", "y", "k1"],
+    [31, "Dar super", "z", "k2"],
+    [32, "Aroma tv", "aa", "l1"],
+    [33, "Aroma xc", "ab", "l2"]];
+  const statements = changes.flatMap(([id, name, oldCode, newCode]) => [
+    db.prepare(`INSERT OR IGNORE INTO link_history(code,app_id)
+      SELECT ?,a.id FROM apps a JOIN app_links l ON l.app_id=a.id
+      WHERE a.id=? AND a.name=? AND a.visible=1 AND l.code=?
+      AND NOT EXISTS (SELECT 1 FROM settings WHERE key='family_links_v1')`).bind(newCode,id,name,oldCode),
+    db.prepare(`UPDATE app_links SET code=? WHERE app_id=? AND code=?
+      AND EXISTS (SELECT 1 FROM link_history WHERE code=? AND app_id=?)
+      AND EXISTS (SELECT 1 FROM apps WHERE id=? AND name=? AND visible=1)
+      AND NOT EXISTS (SELECT 1 FROM settings WHERE key='family_links_v1')`).bind(newCode,id,oldCode,newCode,id,id,name)
+  ]);
+  statements.push(db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES('family_links_v1','done')"));
+  await db.batch(statements);
+}
 var schemaReady = false;
 async function schema(env) {
   if (schemaReady) return;
@@ -66,6 +105,7 @@ async function schema(env) {
   // Reserve both the original numeric URLs and all current letter aliases.
   await env.DB.prepare(`INSERT OR IGNORE INTO link_history(code,app_id)
     SELECT code,id FROM apps UNION ALL SELECT code,app_id FROM app_links`).run();
+  await groupStoreLinks(env.DB);
   schemaReady = true;
 }
 __name(schema, "schema");
