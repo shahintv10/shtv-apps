@@ -184,12 +184,11 @@ body.store{background:radial-gradient(1200px 500px at 50% -200px,#1e1b4b 0%,tran
 .pc-heading::before,.pc-heading::after{
   content:"";height:1px;flex:1;background:rgba(245,208,97,.36)
 }
-.pc-app{grid-column:1/-1;width:100%;height:var(--pc-height,auto)}
+.pc-app{grid-column:1/-1;width:100%}
 .pc-app img.shot,.pc-app .logo,.pc-app .shot.as-icon img.icon{
   object-fit:contain;padding:2px;border-radius:4px
 }
-.pc-app .shot{flex:1 1 auto;min-height:0;aspect-ratio:auto}
-.pc-app .head,.pc-app .pc-actions{flex:none}
+.pc-app img.shot{height:auto;aspect-ratio:auto}
 .pc-app .logo{padding:3px;border-radius:8px}
 .pc-app .num{width:auto;min-width:40px;padding:0 6px;border-radius:24px;max-width:85%;overflow-wrap:anywhere}
 .pc-app .num:has(svg){width:40px;padding:0}

@@ -16,15 +16,6 @@
 <script>
 // Shrink a name only if it does not fit on one line.
 function fitNames(){document.querySelectorAll(".app .nm").forEach(function(n){n.style.fontSize="";var f=parseFloat(getComputedStyle(n).fontSize);while(n.scrollWidth>n.clientWidth&&f>11){f-=0.5;n.style.fontSize=f+"px";}});}
-const pcHeading = document.querySelector(".pc-heading");
-const referenceCard = pcHeading && pcHeading.previousElementSibling;
-if (referenceCard && window.ResizeObserver) {
-  const matchHeight = () => pcHeading.parentElement.style.setProperty(
-    "--pc-height", referenceCard.getBoundingClientRect().height + "px"
-  );
-  matchHeight();
-  new ResizeObserver(matchHeight).observe(referenceCard, {box: "border-box"});
-}
 fitNames();window.addEventListener("resize",fitNames);if(document.fonts)document.fonts.ready.then(fitNames);
 </script>
 <div class="toast" id="toast">تم نسخ الكود</div>
