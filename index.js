@@ -7,7 +7,7 @@ import ADMIN_HTML from "./80ccbaf60ba009d3fa2a980503540267cdc785b0-admin.html";
 import ADMIN_JS from "./de8fee8072c4969a4c808f35c418c3bfb6af739f-admin.js";
 import STYLE_CSS from "./3669c01966e252acc8fa3477d62ecd180ceddbbe-style.css";
 var SESSION_SECONDS = 60 * 60 * 24 * 14;
-var RESERVED = /* @__PURE__ */ new Set(["admin", "api", "i", "assets", "style.css", "admin.js", "favicon.ico", "robots.txt"]);
+var RESERVED = /* @__PURE__ */ new Set(["admin", "api", "windows", "assets", "style.css", "admin.js", "favicon.ico", "robots.txt"]);
 var CSS_VERSION = (() => {
   let h = 0;
   for (const c of STYLE_CSS) h = h * 31 + c.charCodeAt(0) | 0;
@@ -48,6 +48,8 @@ var SCHEMA = [
     created INTEGER,
     updated INTEGER
   )`,
+  // Keep aliases after deletion so a shared link can never point at another app.
+  `CREATE TABLE IF NOT EXISTS app_links (code TEXT PRIMARY KEY COLLATE NOCASE, app_id INTEGER UNIQUE NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE TABLE IF NOT EXISTS logins (ip TEXT PRIMARY KEY, fails INTEGER, until INTEGER)`
 ];
@@ -59,6 +61,7 @@ async function schema(env) {
   for (const col of ["shot_key", "promo_key", "share_text", "play_url"]) {
     if (!cols.includes(col)) await env.DB.prepare(`ALTER TABLE apps ADD COLUMN ${col} TEXT DEFAULT ''`).run();
   }
+  await ensureLinks(env);
   schemaReady = true;
 }
 __name(schema, "schema");
@@ -147,15 +150,48 @@ function cleanCode(value) {
   return String(value || "").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 32);
 }
 __name(cleanCode, "cleanCode");
-async function nextCode(env) {
-  const row = await env.DB.prepare("SELECT MAX(CAST(code AS INTEGER)) AS m FROM apps WHERE code GLOB '[0-9]*'").first();
-  return String((row && row.m ? Number(row.m) : 0) + 1);
+function letters(n) {
+  let code = "";
+  while (n > 0) {
+    n--;
+    code = String.fromCharCode(97 + n % 26) + code;
+    n = Math.floor(n / 26);
+  }
+  return code;
 }
-__name(nextCode, "nextCode");
+
+// Keep original apps.code values for old links. Assign missing aliases once,
+// in numeric order, even for hidden apps. /i is distinct from /i/:imageId.
+async function ensureLinks(env) {
+  const { results } = await env.DB.prepare(`
+    SELECT id, code FROM apps WHERE id NOT IN (SELECT app_id FROM app_links)
+    ORDER BY CAST(code AS INTEGER), id`).all();
+  if (!results.length) return;
+  const allocate = await allocator(env);
+  const inserts = results.map(({id, code}) => env.DB.prepare(
+    "INSERT OR IGNORE INTO app_links(code, app_id) VALUES(?, ?)"
+  ).bind(/^\d+$/.test(code) ? allocate() : code, id));
+  await env.DB.batch(inserts);
+}
+
+async function allocator(env) {
+  const { results } = await env.DB.prepare("SELECT code FROM app_links UNION SELECT code FROM apps").all();
+  const taken = new Set(results.map(row => row.code.toLowerCase()));
+  let n = 0;
+  return () => {
+    let code;
+    do { code = letters(++n); } while (taken.has(code) || RESERVED.has(code));
+    return code;
+  };
+}
+
+async function nextCode(env) {
+  return (await allocator(env))();
+}
 function publicApp(a, origin) {
   return {
     id: a.id,
-    code: a.code,
+    code: a.short_code || a.code,
     name: a.name,
     description: a.description,
     version: a.version,
@@ -170,7 +206,7 @@ function publicApp(a, origin) {
     share: a.share_text || "",
     play: a.play_url || "",
     aftv: a.aftv_code,
-    link: origin + "/" + a.code,
+    link: origin + "/" + (a.short_code || a.code),
     downloads: a.downloads,
     visible: !!a.visible,
     sort: a.sort,
@@ -264,23 +300,18 @@ async function serveIcon(env, id, col = "icon_key") {
 }
 __name(serveIcon, "serveIcon");
 async function listApps(env, origin, all) {
-  const { results } = await env.DB.prepare(`SELECT * FROM apps ${all ? "" : "WHERE visible=1"} ORDER BY CASE WHEN code GLOB '[0-9]*' THEN 0 ELSE 1 END, sort ASC, id ASC`).all();
-  return results.map((a) => publicApp(a, origin));
+  const { results } = await env.DB.prepare(`
+    SELECT apps.*, app_links.code AS short_code FROM apps
+    LEFT JOIN app_links ON app_links.app_id=apps.id
+    ${all ? "" : "WHERE visible=1"} ORDER BY sort, apps.id`).all();
+  return results.map(a => publicApp(a, origin))
+    .sort((a,b) => Number(a.platform === "windows") - Number(b.platform === "windows"));
 }
-__name(listApps, "listApps");
-async function renumber(env, orderIds) {
-  const rows = (await env.DB.prepare("SELECT id, code FROM apps ORDER BY CASE WHEN code GLOB '[0-9]*' THEN 0 ELSE 1 END, sort, id").all()).results;
-  const isNum = /* @__PURE__ */ __name((id) => /^\d+$/.test(rows.find((r) => r.id === id)?.code || ""), "isNum");
-  const given = orderIds || rows.map((r) => r.id);
-  const ids = given.filter(isNum).concat(given.filter((id) => !isNum(id)));
-  const codeOf = new Map(rows.map((r) => [r.id, r.code]));
-  const numeric = ids.filter((id) => /^\d+$/.test(codeOf.get(id) || ""));
-  const stmts = ids.map((id, i) => env.DB.prepare("UPDATE apps SET sort=? WHERE id=?").bind(i + 1, id));
-  numeric.forEach((id) => stmts.push(env.DB.prepare("UPDATE apps SET code=? WHERE id=?").bind("tmp-" + id, id)));
-  numeric.forEach((id, i) => stmts.push(env.DB.prepare("UPDATE apps SET code=? WHERE id=?").bind(String(i + 1), id)));
-  if (stmts.length) await env.DB.batch(stmts);
+
+async function saveOrder(env, ids) {
+  if (ids.length) await env.DB.batch(ids.map((id, i) =>
+    env.DB.prepare("UPDATE apps SET sort=? WHERE id=?").bind(i + 1, id)));
 }
-__name(renumber, "renumber");
 async function adminApi(request, env, path, origin) {
   const method = request.method;
   if (path === "/api/login" && method === "POST") {
@@ -323,7 +354,7 @@ async function adminApi(request, env, path, origin) {
     if (!Array.isArray(ids)) return json({ error: "bad order" }, 400);
     const all = (await env.DB.prepare("SELECT id FROM apps").all()).results.map((r) => r.id);
     const list = ids.slice(0, 500).map(Number).filter((id) => all.includes(id));
-    await renumber(env, list.concat(all.filter((id) => !list.includes(id))));
+    await saveOrder(env, [...new Set([...list, ...all])]);
     return json({ ok: true });
   }
   if (path === "/api/site" && method === "POST") {
@@ -334,11 +365,8 @@ async function adminApi(request, env, path, origin) {
   }
   if (path === "/api/apps" && method === "POST") {
     const b = await readJson(request);
-    const code = cleanCode(b.code) || await nextCode(env);
-    if (RESERVED.has(code)) return json({ error: "\u0647\u0630\u0627 \u0627\u0644\u0643\u0648\u062F \u0645\u062D\u062C\u0648\u0632\u060C \u0627\u062E\u062A\u0631 \u063A\u064A\u0631\u0647" }, 400);
+    const code = await nextCode(env);
     if (!String(b.name || "").trim()) return json({ error: "\u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u062A\u0637\u0628\u064A\u0642" }, 400);
-    const exists = await env.DB.prepare("SELECT id FROM apps WHERE code=?").bind(code).first();
-    if (exists) return json({ error: "\u0627\u0644\u0643\u0648\u062F " + code + " \u0645\u0633\u062A\u062E\u062F\u0645 \u0644\u062A\u0637\u0628\u064A\u0642 \u0622\u062E\u0631" }, 400);
     const t = now();
     const r = await env.DB.prepare(`INSERT INTO apps(code,name,description,version,category,url,aftv_code,visible,sort,created,updated)
       VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(
@@ -356,6 +384,7 @@ async function adminApi(request, env, path, origin) {
     ).run();
     if (b.share) await env.DB.prepare("UPDATE apps SET share_text=? WHERE id=?").bind(String(b.share).slice(0, 3e3), r.meta.last_row_id).run();
     if (b.play) await env.DB.prepare("UPDATE apps SET play_url=? WHERE id=?").bind(validUrl(b.play), r.meta.last_row_id).run();
+    await ensureLinks(env);
     return json({ ok: true, id: r.meta.last_row_id, code });
   }
   const one = path.match(/^\/api\/apps\/(\d+)$/);
@@ -364,15 +393,9 @@ async function adminApi(request, env, path, origin) {
     const app = await env.DB.prepare("SELECT * FROM apps WHERE id=?").bind(id).first();
     if (!app) return json({ error: "not found" }, 404);
     const b = await readJson(request);
-    const code = cleanCode(b.code) || app.code;
-    if (RESERVED.has(code)) return json({ error: "\u0647\u0630\u0627 \u0627\u0644\u0643\u0648\u062F \u0645\u062D\u062C\u0648\u0632\u060C \u0627\u062E\u062A\u0631 \u063A\u064A\u0631\u0647" }, 400);
-    if (code !== app.code) {
-      const exists = await env.DB.prepare("SELECT id FROM apps WHERE code=? AND id<>?").bind(code, id).first();
-      if (exists) return json({ error: "\u0627\u0644\u0643\u0648\u062F " + code + " \u0645\u0633\u062A\u062E\u062F\u0645 \u0644\u062A\u0637\u0628\u064A\u0642 \u0622\u062E\u0631" }, 400);
-    }
+    const code = (await env.DB.prepare("SELECT code FROM app_links WHERE app_id=?").bind(id).first())?.code || app.code;
     if (!String(b.name || "").trim()) return json({ error: "\u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u062A\u0637\u0628\u064A\u0642" }, 400);
-    await env.DB.prepare(`UPDATE apps SET code=?, name=?, description=?, version=?, category=?, url=?, aftv_code=?, visible=?, sort=?, updated=? WHERE id=?`).bind(
-      code,
+    await env.DB.prepare(`UPDATE apps SET name=?, description=?, version=?, category=?, url=?, aftv_code=?, visible=?, sort=?, updated=? WHERE id=?`).bind(
       String(b.name).trim().slice(0, 100),
       String(b.description || "").slice(0, 2e3),
       String(b.version || "").slice(0, 40),
@@ -394,8 +417,11 @@ async function adminApi(request, env, path, origin) {
     if (!app) return json({ error: "not found" }, 404);
     const keys = [app.file_key, app.icon_key, app.shot_key, app.promo_key].filter(Boolean);
     if (keys.length) await env.FILES.delete(keys);
-    await env.DB.prepare("DELETE FROM apps WHERE id=?").bind(id).run();
-    await renumber(env);
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO app_links(code,app_id) SELECT code,id FROM apps WHERE id=?").bind(id),
+      env.DB.prepare("DELETE FROM apps WHERE id=?").bind(id)
+    ]);
+
     return json({ ok: true });
   }
   const icon = path.match(/^\/api\/apps\/(\d+)\/(icon|shot|promo)$/);
@@ -519,7 +545,8 @@ var index_default = {
     }
     const code = cleanCode(decodeURIComponent(path.slice(1)));
     if (code && code === decodeURIComponent(path.slice(1)).toLowerCase()) {
-      const app = await env.DB.prepare("SELECT * FROM apps WHERE code=?").bind(code).first();
+      const app = await env.DB.prepare(`SELECT * FROM apps WHERE code=?
+        OR id=(SELECT app_id FROM app_links WHERE code=?)`).bind(code, code).first();
       if (app) return serveDownload(request, env, app, ctx);
     }
     return html(STORE_HTML.replaceAll("{{TITLE}}", "SHAHIN TV").replaceAll("{{SUBTITLE}}", "\u0627\u0644\u0643\u0648\u062F \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F").replace("{{APPS}}", '<p class="empty">\u0644\u0627 \u064A\u0648\u062C\u062F \u062A\u0637\u0628\u064A\u0642 \u0628\u0647\u0630\u0627 \u0627\u0644\u0643\u0648\u062F. <a href="/">\u0639\u0631\u0636 \u0643\u0644 \u0627\u0644\u062A\u0637\u0628\u064A\u0642\u0627\u062A</a></p>'), 404);
@@ -553,7 +580,7 @@ function renderApps(apps) {
     const heading = i === firstWindows ? '<h2 class="pc-heading">تحميل للكمبيوتر</h2>' : "";
     const name = windows && a.name.trim() === "تحميل للكمبيوتر" ? "Windows" : a.name;
     return `${heading}<div class="app${windows ? " pc-app" : ""}">
-      <span class="head"><span class="nm${a.name.length > 22 ? " xlong" : a.name.length > 14 ? " long" : ""}" dir="auto">${escapeHtml(name)}</span><span class="num">${windows && a.code === "windows" ? '<svg viewBox="0 0 21 21" width="18" height="18" fill="currentColor" aria-label="Windows"><path d="M0 0h10v10H0zM11 0h10v10H11zM0 11h10v10H0zM11 11h10v10H11z"/></svg>' : escapeHtml(a.code)}</span>${a.icon ? `<img class="logo" src="${escapeHtml(a.icon)}" alt="">` : ""}</span>
+      <span class="head"><span class="nm${a.name.length > 22 ? " xlong" : a.name.length > 14 ? " long" : ""}" dir="auto">${escapeHtml(name)}</span><span class="num">${windows && a.code === "windows" ? '<svg viewBox="0 0 21 21" width="18" height="18" fill="currentColor" aria-label="Windows"><path d="M0 0h10v10H0zM11 0h10v10H11zM0 11h10v10H0zM11 11h10v10H11z"/></svg>' : windows ? escapeHtml(a.code) : i + 1}</span>${a.icon ? `<img class="logo" src="${escapeHtml(a.icon)}" alt="">` : ""}</span>
       ${a.shot ? `<img class="shot" src="${escapeHtml(a.shot)}" alt="" loading="lazy">` : a.icon ? `<div class="shot as-icon"><img class="icon" src="${escapeHtml(a.icon)}" alt="" loading="lazy"></div>` : `<div class="shot as-icon"><div class="icon ph">${escapeHtml(a.name.slice(0, 1))}</div></div>`}
       ${windows ? '<div class="pc-actions">' : ""}
       ${renderControls(a)}

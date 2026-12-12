@@ -2,7 +2,7 @@
   "use strict";
   const root = document.getElementById("app");
   const CHUNK = 20 * 1024 * 1024;
-  let state = { apps: [], nextCode: "100", site: {}, editing: null };
+  let state = { apps: [], nextCode: "a", site: {}, editing: null };
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const $ = (sel) => root.querySelector(sel);
@@ -105,7 +105,7 @@
     root.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => openEditor(state.apps.find((x) => x.id == b.dataset.edit)));
     root.querySelectorAll("[data-mv]").forEach((b) => b.onclick = async () => {
       const i = Number(b.dataset.mv), j = i + Number(b.dataset.d);
-      if (j < 0 || j >= state.apps.length || !/^\d+$/.test(state.apps[j].code)) return;
+      if (j < 0 || j >= state.apps.length || state.apps[j].platform === "windows") return;
       [state.apps[i], state.apps[j]] = [state.apps[j], state.apps[i]];
       render();
       try { await api("/api/order", { method: "POST", json: { ids: state.apps.map((x) => x.id) } }); await load(); } catch (e) { alert(e.message); load(); }
@@ -119,10 +119,10 @@
   }
 
   function table() {
-    const lastNum = state.apps.filter((x) => /^\d+$/.test(x.code)).length - 1;
+    const lastMobile = state.apps.filter((x) => x.platform !== "windows").length - 1;
     return `<div style="overflow-x:auto"><table><thead><tr><th>الترتيب</th><th></th><th>الاسم</th><th>الرابط / الكود</th><th class="hide-sm">الحجم</th><th class="hide-sm">التحميلات</th><th>الحالة</th><th></th></tr></thead><tbody>
       ${state.apps.map((x, i) => `<tr>
-        <td style="white-space:nowrap">${/^\d+$/.test(x.code) ? `<button class="btn small ghost mv" data-mv="${i}" data-d="-1" ${i === 0 ? "disabled" : ""} title="لفوق">▲</button> <b style="display:inline-block;min-width:22px;text-align:center">${esc(x.code)}</b> <button class="btn small ghost mv" data-mv="${i}" data-d="1" ${i === lastNum ? "disabled" : ""} title="لتحت">▼</button>` : `<span class="tag">ثابت آخر شي</span>`}</td>
+        <td style="white-space:nowrap">${x.platform !== "windows" ? `<button class="btn small ghost mv" data-mv="${i}" data-d="-1" ${i === 0 ? "disabled" : ""} title="لفوق">▲</button> <b style="display:inline-block;min-width:22px;text-align:center">${i + 1}</b> <button class="btn small ghost mv" data-mv="${i}" data-d="1" ${i === lastMobile ? "disabled" : ""} title="لتحت">▼</button>` : `<span class="tag">ثابت آخر شي</span>`}</td>
         <td>${x.icon ? `<img class="mini-icon" src="${esc(x.icon)}" alt="">` : ""}</td>
         <td><b>${esc(x.name)}</b><br><small style="color:var(--muted)">${esc(x.version)}</small>${x.platform === "windows" ? ' <span class="tag">ويندوز · للكمبيوتر</span>' : ""}</td>
         <td dir="ltr" style="text-align:right"><span class="copy" data-copy="${esc(x.link)}">shtv.us/${esc(x.code)}</span>${x.aftv ? `<br><small>Downloader: ${esc(x.aftv)}</small>` : ""}</td>
@@ -142,7 +142,7 @@
       </div>
       <label>الوصف</label><textarea id="fDesc">${esc(a.description)}</textarea>
       <div class="row">
-        <div><label>الكود المختصر (يكتب في Downloader: shtv.us/الكود)</label><input id="fCode" dir="ltr" value="${esc(a.code)}" placeholder="1"></div>
+        <div><label>الكود الثابت (يُنشأ تلقائياً ولا يتغيّر مع الترتيب)</label><input id="fCode" readonly dir="ltr" value="${esc(a.code)}" placeholder="1"></div>
         <div><label>كود AFTVnews Downloader (اختياري)</label><input id="fAftv" dir="ltr" inputmode="numeric" value="${esc(a.aftv)}" placeholder="مثل 123456"></div>
       </div>
       <label>رابط Google Play (اختياري — إذا التطبيق موجود على المتجر، يُضاف لرسالة المشاركة)</label><input id="fPlay" dir="ltr" value="${esc(a.play)}" placeholder="https://play.google.com/store/apps/details?id=...">
