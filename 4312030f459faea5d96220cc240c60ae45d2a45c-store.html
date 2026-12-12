@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{TITLE}}</title>
+<meta name="description" content="{{SUBTITLE}}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="store">
+<div class="wrap">
+  <main class="apps">{{APPS}}</main>
+</div>
+<script>
+// Shrink a name only if it does not fit on one line.
+function fitNames(){document.querySelectorAll(".app .nm").forEach(function(n){n.style.fontSize="";var f=parseFloat(getComputedStyle(n).fontSize);while(n.scrollWidth>n.clientWidth&&f>11){f-=0.5;n.style.fontSize=f+"px";}});}
+fitNames();window.addEventListener("resize",fitNames);if(document.fonts)document.fonts.ready.then(fitNames);
+</script>
+<div class="toast" id="toast">تم نسخ الكود</div>
+<script>
+// Share images are prepared in advance so the share sheet opens right away on tap
+// (browsers refuse to share if the page waits too long after the tap).
+var shareFiles = {};
+function prepShare(b) {
+  var img = b.getAttribute("data-img"), name = b.getAttribute("data-name");
+  if (!img || shareFiles[img] !== undefined || !navigator.canShare) return;
+  shareFiles[img] = null;
+  fetch(img).then(function (r) { return r.blob(); }).then(function (blob) {
+    return blob.type === "image/jpeg" ? blob : toJpeg(blob).then(function (j) { return j || blob; });
+  }).then(function (blob) {
+    var f = new File([blob], "shtv-" + (name.replace(/\W+/g, "") || "app") + ".jpg", { type: blob.type });
+    shareFiles[img] = navigator.canShare({ files: [f] }) ? f : false;
+  }).catch(function () { shareFiles[img] = false; });
+}
+window.addEventListener("load", function () {
+  var all = document.querySelectorAll(".sh"), i = 0;
+  (function next() { if (i < all.length) { prepShare(all[i++]); setTimeout(next, 150); } })();
+});
+document.addEventListener("pointerdown", function (e) { var b = e.target.closest && e.target.closest(".sh"); if (b) prepShare(b); });
+document.addEventListener("click", function (e) {
+  var b = e.target.closest(".sh"); if (!b) return;
+  var text = b.getAttribute("data-text"), img = b.getAttribute("data-img"), name = b.getAttribute("data-name");
+  if (!navigator.share) { copyText(text, "تم نسخ نص المشاركة"); return; }
+  var file = img && shareFiles[img];
+  var data = file ? { text: text, files: [file] } : { text: text };
+  navigator.share(data).catch(function (x) {
+    if (x && x.name === "AbortError") return;
+    if (file) navigator.share({ text: text }).catch(function (y) { if (!y || y.name !== "AbortError") copyText(text, "تم نسخ نص المشاركة"); });
+    else copyText(text, "تم نسخ نص المشاركة");
+  });
+});
+function toJpeg(blob) {
+  return new Promise(function (resolve) {
+    var u = URL.createObjectURL(blob), im = new Image();
+    im.onload = function () { var c = document.createElement("canvas"); c.width = im.naturalWidth; c.height = im.naturalHeight; var g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0); URL.revokeObjectURL(u); c.toBlob(resolve, "image/jpeg", 0.9); };
+    im.onerror = function () { URL.revokeObjectURL(u); resolve(null); };
+    im.src = u;
+  });
+}
+function copyText(t, label) {
+  var done = function () { var el = document.getElementById("toast"); el.textContent = label; el.classList.add("show"); setTimeout(function () { el.classList.remove("show"); }, 1600); };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(done, fb); else fb();
+  function fb() { var i = document.createElement("textarea"); i.value = t; i.style.position = "fixed"; i.style.opacity = "0"; document.body.appendChild(i); i.select(); try { document.execCommand("copy"); } catch (x) {} document.body.removeChild(i); done(); }
+}
+</script>
+<script>
+document.addEventListener("click", function (e) {
+  var b = e.target.closest(".cp"); if (!b) return;
+  var code = b.getAttribute("data-code"), done = function () {
+    var t = document.getElementById("toast"); t.textContent = "تم نسخ الكود"; t.classList.add("show"); b.classList.add("ok");
+    setTimeout(function () { t.classList.remove("show"); b.classList.remove("ok"); }, 1500);
+  };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(code).then(done, fallback); else fallback();
+  function fallback() { var i = document.createElement("textarea"); i.value = code; i.style.position = "fixed"; i.style.opacity = "0"; document.body.appendChild(i); i.select(); try { document.execCommand("copy"); } catch (x) {} document.body.removeChild(i); done(); }
+});
+</script>
+</body>
+</html>
