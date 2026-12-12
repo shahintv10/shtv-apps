@@ -648,7 +648,7 @@ function renderApps(apps) {
     const heading = i === firstWindows ? '<h2 class="pc-heading">تحميل للكمبيوتر</h2>' : "";
     const name = windows && a.name.trim() === "تحميل للكمبيوتر" ? "Windows" : a.name;
     return `${heading}<div class="app${windows ? " pc-app" : ""}">
-      <span class="head"><span class="nm${a.name.length > 22 ? " xlong" : a.name.length > 14 ? " long" : ""}" dir="auto">${escapeHtml(name)}</span><span dir="ltr" class="num${a.code.length > 2 ? " long-code" : ""}">${windows && a.code === "windows" ? '<svg viewBox="0 0 21 21" width="18" height="18" fill="currentColor" aria-label="Windows"><path d="M0 0h10v10H0zM11 0h10v10H11zM0 11h10v10H0zM11 11h10v10H11z"/></svg>' : escapeHtml(a.code)}</span>${a.icon ? `<img class="logo" src="${escapeHtml(a.icon)}" alt="">` : ""}</span>
+      <span class="head"><span class="nm${a.name.length > 22 ? " xlong" : a.name.length > 14 ? " long" : ""}" dir="auto">${escapeHtml(name)}</span><span dir="ltr" class="num${i >= 99 ? " long-code" : ""}">${windows && a.code === "windows" ? '<svg viewBox="0 0 21 21" width="18" height="18" fill="currentColor" aria-label="Windows"><path d="M0 0h10v10H0zM11 0h10v10H11zM0 11h10v10H0zM11 11h10v10H11z"/></svg>' : i + 1}</span>${a.icon ? `<img class="logo" src="${escapeHtml(a.icon)}" alt="">` : ""}</span>
       ${a.shot ? `<img class="shot" src="${escapeHtml(a.shot)}" alt="" loading="lazy">` : a.icon ? `<div class="shot as-icon"><img class="icon" src="${escapeHtml(a.icon)}" alt="" loading="lazy"></div>` : `<div class="shot as-icon"><div class="icon ph">${escapeHtml(a.name.slice(0, 1))}</div></div>`}
       ${windows ? '<div class="pc-actions">' : ""}
       ${renderControls(a)}
