@@ -19,6 +19,14 @@ var JS_VERSION = (() => {
   return (h >>> 0).toString(36);
 })();
 var APK_TYPE = "application/vnd.android.package-archive";
+var EXE_TYPE = "application/octet-stream";
+function installerExtension(name) {
+  return String(name || "").match(/\.(apk|apks|xapk|zip|exe)$/i)?.[0].toLowerCase();
+}
+function isWindowsApp(app) {
+  if (app.file_key) return installerExtension(app.file_name) === ".exe";
+  return installerExtension(String(app.url || "").split(/[?#]/, 1)[0]) === ".exe";
+}
 var SCHEMA = [
   `CREATE TABLE IF NOT EXISTS apps (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -153,6 +161,7 @@ function publicApp(a, origin) {
     category: a.category,
     size: a.file_size || 0,
     hasFile: !!a.file_key,
+    platform: isWindowsApp(a) ? "windows" : "android",
     url: a.url,
     icon: a.icon_key ? "/i/" + a.id + "?v=" + a.updated : "",
     shot: a.shot_key ? "/s/" + a.id + "?v=" + a.updated : "",
@@ -170,7 +179,9 @@ function publicApp(a, origin) {
 }
 __name(publicApp, "publicApp");
 function safeFileName(name) {
-  return String(name || "app.apk").replace(/[^A-Za-z0-9._ -]/g, "_").slice(0, 120) || "app.apk";
+  const clean = String(name || "app.apk").replace(/[^A-Za-z0-9._ -]/g, "_");
+  const ext = installerExtension(clean) || "";
+  return clean.length > 120 && ext ? clean.slice(0, 120 - ext.length) + ext : clean.slice(0, 120) || "app.apk";
 }
 __name(safeFileName, "safeFileName");
 async function readJson(request) {
@@ -224,11 +235,11 @@ async function serveDownload(request, env, app, ctx) {
   }
   const object = await retry(() => request.method === "HEAD" ? env.FILES.head(app.file_key) : env.FILES.get(app.file_key, options), 3);
   if (!object) return new Response("File missing", { status: 404 });
-  const ext = (String(app.file_name).match(/\.(apk|apks|xapk|zip)$/i) || [".apk"])[0].toLowerCase();
+  const ext = installerExtension(app.file_name) || ".apk";
   const pretty = String(app.name || "app").replace(/[\\/:*?"<>|\r\n]+/g, " ").trim().slice(0, 80) || "app";
   const ascii = pretty.replace(/[^A-Za-z0-9._ +-]/g, "").replace(/\s+/g, " ").trim() || "app-" + app.code;
   const headers = new Headers({
-    "content-type": APK_TYPE,
+    "content-type": ext === ".exe" ? EXE_TYPE : APK_TYPE,
     "content-disposition": `attachment; filename="${ascii}${ext}"`,
     "accept-ranges": "bytes",
     "cache-control": "public, max-age=300",
@@ -420,8 +431,10 @@ async function adminApi(request, env, path, origin) {
     const url = new URL(request.url);
     if (up[2] === "start") {
       const { fileName: fileName2 } = await readJson(request);
-      const key2 = "apk/" + id + "-" + randomToken(6) + "/" + safeFileName(fileName2);
-      const mp2 = await retry(() => env.FILES.createMultipartUpload(key2, { httpMetadata: { contentType: APK_TYPE } }));
+      const fileName = safeFileName(fileName2);
+      const key2 = "apk/" + id + "-" + randomToken(6) + "/" + fileName;
+      const contentType = installerExtension(fileName) === ".exe" ? EXE_TYPE : APK_TYPE;
+      const mp2 = await retry(() => env.FILES.createMultipartUpload(key2, { httpMetadata: { contentType } }));
       return json({ key: key2, uploadId: mp2.uploadId });
     }
     const key = url.searchParams.get("key") || "";
@@ -438,7 +451,8 @@ async function adminApi(request, env, path, origin) {
       await mp.abort();
       return json({ ok: true });
     }
-    const { parts, fileName, size } = await readJson(request);
+    const { parts, size } = await readJson(request);
+    const fileName = key.slice(key.lastIndexOf("/") + 1);
     await retry(() => mp.complete(parts));
     const head = await env.FILES.head(key);
     if (app.file_key && app.file_key !== key) await env.FILES.delete(app.file_key);
@@ -528,6 +542,7 @@ function renderApps(apps) {
   if (!apps.length) return '<p class="empty">\u0644\u0627 \u062A\u0648\u062C\u062F \u062A\u0637\u0628\u064A\u0642\u0627\u062A \u0628\u0639\u062F.</p>';
   return apps.map((a, i) => `<div class="app">
       <span class="head"><span class="nm${a.name.length > 22 ? " xlong" : a.name.length > 14 ? " long" : ""}" dir="auto">${escapeHtml(a.name)}</span><span class="num">${escapeHtml(a.code)}</span>${a.icon ? `<img class="logo" src="${escapeHtml(a.icon)}" alt="">` : ""}</span>
+      ${a.platform === "windows" ? '<span class="platform-badge">ويندوز · للكمبيوتر</span>' : ""}
       ${a.shot ? `<img class="shot" src="${escapeHtml(a.shot)}" alt="" loading="lazy">` : a.icon ? `<div class="shot as-icon"><img class="icon" src="${escapeHtml(a.icon)}" alt="" loading="lazy"></div>` : `<div class="shot as-icon"><div class="icon ph">${escapeHtml(a.name.slice(0, 1))}</div></div>`}
       ${a.aftv ? `<span class="dcode"><small>Downloader</small><span class="crow"><button class="cp" type="button" data-code="${escapeHtml(a.aftv)}" title="\u0627\u0636\u063A\u0637 \u0644\u0644\u0646\u0633\u062E"><b dir="ltr">${escapeHtml(a.aftv)}</b><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M5 15V6a2 2 0 0 1 2-2h9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button><button class="sh" type="button" data-text="${escapeHtml(shareText(a))}" data-img="${escapeHtml(a.promo || a.shot || "")}" data-name="${escapeHtml(a.name)}" aria-label="\u0645\u0634\u0627\u0631\u0643\u0629" title="\u0645\u0634\u0627\u0631\u0643\u0629"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="19" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.3 10.8l7.4-4.3M8.3 13.2l7.4 4.3" stroke="currentColor" stroke-width="2"/></svg></button></span></span>` : `<span class="dcode empty-code"><button class="sh" type="button" data-text="${escapeHtml(shareText(a))}" data-img="${escapeHtml(a.promo || a.shot || "")}" data-name="${escapeHtml(a.name)}" aria-label="\u0645\u0634\u0627\u0631\u0643\u0629" title="\u0645\u0634\u0627\u0631\u0643\u0629"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="19" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.3 10.8l7.4-4.3M8.3 13.2l7.4 4.3" stroke="currentColor" stroke-width="2"/></svg></button></span>`}
       <a class="dl" href="/${encodeURIComponent(a.code)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 21h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>\u062A\u062D\u0645\u064A\u0644</a>
@@ -537,4 +552,3 @@ __name(renderApps, "renderApps");
 export {
   index_default as default
 };
-//# sourceMappingURL=index.js.map
